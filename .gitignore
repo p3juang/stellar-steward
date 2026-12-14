@@ -7,3 +7,5 @@ target/
 
 # Node (dashboard is a static file; ignore deps if ever added)
 node_modules/
+
+__pycache__/

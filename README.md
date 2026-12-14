@@ -70,6 +70,40 @@ python3 -m http.server --directory dashboard 8000
 It talks to the public testnet RPC (`https://soroban-testnet.stellar.org`) by
 default; append `?rpc=<url>` to point it at another Soroban RPC endpoint.
 
+## Agent CLI
+
+[`agent/steward_agent.py`](agent/steward_agent.py) is the agent's side of the
+vault (Python 3 standard library only; it shells out to the Stellar CLI).
+Before paying, the agent reads the live policy and decides locally — mirroring
+every contract check — so it never submits a payment that would be rejected
+on-chain, and its approval reasoning is what gets recorded as the receipt.
+
+```sh
+# read the live policy, balance and receipt count (no signing)
+python3 agent/steward_agent.py status
+
+# decide on a payment without touching the chain
+python3 agent/steward_agent.py plan --to G... --amount 5 \
+  --reason "Monthly market data feed renewal"
+# APPROVED
+#   - recipient is allowlisted
+#   - 5 XLM is within the per-payment cap of 25 XLM
+#   - daily budget after payment: 90 XLM remaining of 100 XLM
+#   - reason recorded on-chain: 'Monthly market data feed renewal'
+
+# dry-run simulation of pay() — the default; add --execute to submit
+python3 agent/steward_agent.py pay --to G... --amount 5 \
+  --reason "Monthly market data feed renewal"
+
+# list on-chain receipts with their recorded reasons
+python3 agent/steward_agent.py receipts
+```
+
+A payment that breaks the policy is rejected locally with the exact contract
+rule it would hit (e.g. `OverPerPaymentCap`, `NotAllowed`, `Frozen`), and the
+CLI refuses to submit it. Unit tests for the decision logic (10 tests, no
+network): `python3 -m unittest discover -s agent`.
+
 ## Contract interface
 
 ```
@@ -119,8 +153,6 @@ stellar contract deploy \
 
 ## Roadmap
 
-- Agent CLI that reads the policy, decides on payments, and submits `pay()`
-  with its reasoning (the contract and dashboard are live today; the CLI is next).
 - Multi-token policies and per-recipient caps.
 - Mainnet deployment with a hardware-backed owner key.
 
@@ -128,8 +160,8 @@ stellar contract deploy \
 
 The concept is inspired by our earlier **Treasury Steward** built for the GNOME
 Tavern hackathon on Gno.land ([github.com/p3juang/treasury-steward](https://github.com/p3juang/treasury-steward)).
-All Stellar code in this repository — the Soroban contract, its tests, and the
-dashboard — was written fresh during the Stellar Hacks: Full Orbit submission
+All Stellar code in this repository — the Soroban contract, its tests, the
+dashboard, and the agent CLI — was written fresh during the Stellar Hacks: Full Orbit submission
 period starting 14 December 2026. No code was copied from the Gno.land project.
 
 ## License
