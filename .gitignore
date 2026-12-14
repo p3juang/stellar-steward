@@ -1,0 +1,9 @@
+# Rust's output directory
+target/
+
+# Local settings
+.soroban/
+.stellar/
+
+# Node (dashboard is a static file; ignore deps if ever added)
+node_modules/
