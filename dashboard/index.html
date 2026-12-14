@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Treasury Steward — Audit Dashboard (Stellar Testnet)</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+         background: #0b1020; color: #e6e9f2; }
+  main { max-width: 960px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  .sub { color: #9aa3b8; margin: 0 0 20px; font-size: .95rem; }
+  a { color: #7cc4ff; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .82rem;
+          word-break: break-all; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+           gap: 12px; margin-bottom: 16px; }
+  .card { background: #141a30; border: 1px solid #232c4d; border-radius: 12px; padding: 14px 16px; }
+  .card .label { color: #9aa3b8; font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; }
+  .card .value { font-size: 1.45rem; font-weight: 650; margin-top: 4px; }
+  .card .hint { color: #9aa3b8; font-size: .85rem; margin-top: 2px; }
+  .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: .85rem;
+           font-weight: 600; }
+  .badge.ok { background: #123d2a; color: #5eeaa0; }
+  .badge.frozen { background: #4d1a1a; color: #ff8a8a; }
+  .bar { height: 10px; background: #232c4d; border-radius: 999px; overflow: hidden; margin-top: 8px; }
+  .bar > div { height: 100%; background: #4da3ff; width: 0%; transition: width .4s; }
+  section { background: #141a30; border: 1px solid #232c4d; border-radius: 12px;
+            padding: 16px; margin-bottom: 16px; }
+  section h2 { font-size: 1.05rem; margin: 0 0 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #232c4d; vertical-align: top; }
+  th { color: #9aa3b8; font-weight: 600; font-size: .8rem; text-transform: uppercase; }
+  .reason { color: #c9d2e8; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 4px 0; }
+  .row .k { color: #9aa3b8; min-width: 90px; }
+  button { background: #1d2a52; color: #e6e9f2; border: 1px solid #2e4076; border-radius: 8px;
+           padding: 8px 16px; font-size: .95rem; cursor: pointer; }
+  button:hover { background: #24366a; }
+  button:disabled { opacity: .55; cursor: wait; }
+  #error { display: none; background: #4d1a1a; border: 1px solid #7a2b2b; color: #ffd7d7;
+           border-radius: 12px; padding: 14px 16px; margin-bottom: 16px; }
+  #status { color: #9aa3b8; font-size: .88rem; margin-left: 12px; }
+  footer { color: #9aa3b8; font-size: .88rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Agent Treasury Steward — Audit Dashboard</h1>
+  <p class="sub">Read-only view of the steward-vault contract on Stellar testnet.
+     No wallet connection needed: everything below is read straight from the chain
+     via Soroban RPC simulation.</p>
+
+  <div id="error" role="alert"></div>
+
+  <div class="cards">
+    <div class="card">
+      <div class="label">Vault balance</div>
+      <div class="value" id="balance">…</div>
+      <div class="hint">XLM held by the vault</div>
+    </div>
+    <div class="card">
+      <div class="label">Daily cap</div>
+      <div class="value" id="dailyCap">…</div>
+      <div class="hint" id="spentHint">spent today: …</div>
+      <div class="bar"><div id="spentBar"></div></div>
+    </div>
+    <div class="card">
+      <div class="label">Per-payment cap</div>
+      <div class="value" id="perPaymentCap">…</div>
+      <div class="hint">max single agent payment</div>
+    </div>
+    <div class="card">
+      <div class="label">Vault status</div>
+      <div class="value"><span class="badge ok" id="frozenBadge">…</span></div>
+      <div class="hint" id="receiptCount">receipts: …</div>
+    </div>
+  </div>
+
+  <section>
+    <h2>Policy &amp; accounts</h2>
+    <div class="row"><span class="k">Contract</span>
+      <a class="mono" id="contractLink" target="_blank" rel="noopener"></a></div>
+    <div class="row"><span class="k">Owner</span>
+      <a class="mono" id="ownerLink" target="_blank" rel="noopener">…</a></div>
+    <div class="row"><span class="k">Agent</span>
+      <a class="mono" id="agentLink" target="_blank" rel="noopener">…</a></div>
+    <div class="row"><span class="k">Token</span>
+      <a class="mono" id="tokenLink" target="_blank" rel="noopener">…</a></div>
+    <div class="row"><span class="k">Remaining</span><span id="remaining">…</span></div>
+  </section>
+
+  <section>
+    <h2>Payment receipts (on-chain reasoning)</h2>
+    <table>
+      <thead><tr><th>#</th><th>Recipient</th><th>Amount</th><th>Reason recorded by the agent</th><th>Time (UTC)</th></tr></thead>
+      <tbody id="receipts"><tr><td colspan="5">Loading…</td></tr></tbody>
+    </table>
+  </section>
+
+  <p>
+    <button id="refresh" type="button">Refresh from chain</button>
+    <span id="status"></span>
+  </p>
+
+  <footer>
+    Every payment the agent makes must carry a written reason; the contract stores it
+    permanently as a receipt. Payments above the caps, to non-allowlisted recipients,
+    or while frozen are rejected by the contract itself.
+  </footer>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@14.4.3/dist/stellar-sdk.min.js"></script>
+<script>
+"use strict";
+
+// Deployed steward-vault on Stellar testnet (see README for deploy transactions).
+const CONTRACT_ID = "CA4MAYJGDUYROZL6KCGVQM4CD4SCZNUT4JUYKH2SZ6RVLZ3327IAO36D";
+// Any existing testnet account works as the simulation source; reads need no signing.
+const SIM_SOURCE = "GDXKONTCMEFIQH7NPKSHXKK3FE2FPRE34RIFIIMK3O5MN3FNWDVRT7WU";
+const DEFAULT_RPC = "https://soroban-testnet.stellar.org";
+// Allow ?rpc=<url> override for local development; defaults to the public testnet RPC.
+const RPC_URL = new URLSearchParams(location.search).get("rpc") || DEFAULT_RPC;
+const EXPLORER = "https://stellar.expert/explorer/testnet";
+const STROOPS_PER_XLM = 10000000n;
+
+const $ = (id) => document.getElementById(id);
+
+function fmtXlm(stroops) {
+  const v = BigInt(stroops);
+  const whole = v / STROOPS_PER_XLM;
+  const frac = (v % STROOPS_PER_XLM).toString().padStart(7, "0").replace(/0+$/, "");
+  return frac ? `${whole}.${frac} XLM` : `${whole} XLM`;
+}
+
+function shortAddr(a) { return a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-6)}` : a; }
+
+function setAddrLink(id, address, kind) {
+  const el = $(id);
+  el.textContent = address;
+  el.href = `${EXPLORER}/${kind}/${address}`;
+}
+
+async function simulate(server, contract, method, args) {
+  const account = new StellarSdk.Account(SIM_SOURCE, "0");
+  const tx = new StellarSdk.TransactionBuilder(account, {
+    fee: StellarSdk.BASE_FEE,
+    networkPassphrase: StellarSdk.Networks.TESTNET,
+  })
+    .addOperation(contract.call(method, ...args))
+    .setTimeout(30)
+    .build();
+  const sim = await server.simulateTransaction(tx);
+  if (StellarSdk.rpc.Api.isSimulationError(sim)) {
+    throw new Error(`${method}() simulation failed: ${sim.error}`);
+  }
+  if (!sim.result || !sim.result.retval) {
+    throw new Error(`${method}() returned no value`);
+  }
+  return StellarSdk.scValToNative(sim.result.retval);
+}
+
+async function load() {
+  const btn = $("refresh");
+  btn.disabled = true;
+  $("error").style.display = "none";
+  $("status").textContent = "Reading testnet…";
+  try {
+    if (typeof StellarSdk === "undefined") {
+      throw new Error("Stellar SDK failed to load from CDN — check your connection and reload.");
+    }
+    const server = new StellarSdk.rpc.Server(RPC_URL);
+    const contract = new StellarSdk.Contract(CONTRACT_ID);
+
+    const [policy, balance, receipts] = await Promise.all([
+      simulate(server, contract, "policy", []),
+      simulate(server, contract, "balance", []),
+      simulate(server, contract, "receipts_page", [
+        StellarSdk.nativeToScVal(0, { type: "u64" }),
+        StellarSdk.nativeToScVal(50, { type: "u32" }),
+      ]),
+    ]);
+
+    $("balance").textContent = fmtXlm(balance);
+    $("dailyCap").textContent = fmtXlm(policy.daily_cap);
+    $("perPaymentCap").textContent = fmtXlm(policy.per_payment_cap);
+    const spent = BigInt(policy.spent_today);
+    const cap = BigInt(policy.daily_cap);
+    const remaining = cap > spent ? cap - spent : 0n;
+    $("spentHint").textContent = `spent today: ${fmtXlm(spent)}`;
+    $("spentBar").style.width = cap > 0n ? `${Number((spent * 100n) / cap)}%` : "0%";
+    $("remaining").textContent = `${fmtXlm(remaining)} of today's cap left`;
+
+    const badge = $("frozenBadge");
+    badge.textContent = policy.frozen ? "Frozen" : "Active";
+    badge.className = `badge ${policy.frozen ? "frozen" : "ok"}`;
+    $("receiptCount").textContent = `receipts: ${policy.receipt_count}`;
+
+    setAddrLink("contractLink", CONTRACT_ID, "contract");
+    setAddrLink("ownerLink", policy.owner, "account");
+    setAddrLink("agentLink", policy.agent, "account");
+    setAddrLink("tokenLink", policy.token, "contract");
+
+    const tbody = $("receipts");
+    tbody.replaceChildren();
+    if (!receipts.length) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 5;
+      td.textContent = "No payments yet.";
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+    }
+    receipts.forEach((r, i) => {
+      const tr = document.createElement("tr");
+      const cells = [
+        `#${i}`,
+        null, // recipient link, built below
+        fmtXlm(r.amount),
+        r.reason,
+        new Date(Number(BigInt(r.ts)) * 1000).toISOString().replace("T", " ").slice(0, 19),
+      ];
+      cells.forEach((text, idx) => {
+        const td = document.createElement("td");
+        if (idx === 1) {
+          const a = document.createElement("a");
+          a.href = `${EXPLORER}/account/${r.to}`;
+          a.target = "_blank";
+          a.rel = "noopener";
+          a.className = "mono";
+          a.title = r.to;
+          a.textContent = shortAddr(r.to);
+          td.appendChild(a);
+        } else {
+          td.textContent = text;
+          if (idx === 3) td.className = "reason";
+        }
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+
+    $("status").textContent = `Updated ${new Date().toLocaleTimeString()} · RPC ${RPC_URL}`;
+  } catch (err) {
+    const box = $("error");
+    box.textContent = `Could not read the contract from testnet RPC (${RPC_URL}): ${err.message || err}. ` +
+      "The vault itself is unaffected — try Refresh, or check the contract on stellar.expert.";
+    box.style.display = "block";
+    $("status").textContent = "";
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+$("refresh").addEventListener("click", load);
+load();
+</script>
+</body>
+</html>
