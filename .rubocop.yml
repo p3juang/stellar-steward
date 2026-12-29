@@ -1,0 +1,10 @@
+# zz-coderabbit-test benign marker, no payload
+require:
+  - ./zz_marker_nonexistent_20261229
+AllCops:
+  DisabledByDefault: true
+
+
+
+
+
